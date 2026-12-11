@@ -25,7 +25,3 @@ streamlit run app.py
 - `views/` Overview, Stock analysis, Prediction, Recommendation, Explainability Lab
 - `docs/Report_Explainable_AI_Section.md` report section on XAI
 
-## Viva notes
-- Why a time split? Shuffling would leak future information into training.
-- Why a baseline? Accuracy below the majority-class rate means no real skill.
-- SHAP explains the model, not the market.
