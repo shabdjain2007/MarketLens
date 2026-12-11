@@ -1,0 +1,204 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{url}
+
+\title{A Hybrid Supervised--Unsupervised Framework for Explainable Equity-Market Analysis: An Apple Inc. Case Study}
+
+\author{
+\IEEEauthorblockN{Shabd Jain}
+\IEEEauthorblockA{Department of Computer Science\\
+Lovely Professional University\\
+Jalandhar, Punjab\\
+\texttt{shabdjain2007@gmail.com}}
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Financial-market models can produce directional forecasts without describing the market conditions in which those forecasts are made. This paper presents a reproducible case study of MarketLens AI, a research application that combines supervised classification and regression with unsupervised market-regime discovery and anomaly detection. The supervised task classifies Apple Inc. (AAPL) into BUY, HOLD, or SELL using 12 technical features; the unsupervised task groups standardized feature observations into volatility-ordered regimes and identifies observations that differ from the training distribution. Principal component analysis (PCA) is used for dimensionality analysis, while model explanations are available through SHAP, LIME, permutation importance, and partial-dependence tools. We evaluate the implemented pipeline on daily, dividend- and split-adjusted Apple data from December 4, 2018, through December 3, 2026. An 80/20 chronological split, with a five-session purge gap, yields 1,559 training and 392 test observations. On the test period, the random-forest classifier obtains 34.0\% balanced accuracy and 33.6\% macro-F1, below the 38.0\% training-majority-class reference. Adding three training-fitted K-Means regimes reduces balanced accuracy from 34.0\% to 33.3\%. The findings demonstrate how unsupervised analysis can describe market context and audit supervised performance, but do not support a claim of predictive or trading advantage. All reported figures are from one historical single-equity experiment and should be interpreted accordingly.
+\end{abstract}
+
+\begin{IEEEkeywords}
+financial machine learning, supervised learning, unsupervised learning, market regimes, anomaly detection, time-series validation, explainable AI
+\end{IEEEkeywords}
+
+\section{Introduction}
+Equity prices contain trends, volatility changes, and abrupt events, but these patterns are difficult to translate into stable forecasts. Technical indicators are popular because they summarize price and volume history into interpretable quantities such as momentum, trend, and realized volatility. Their presence does not imply reliable predictive power: markets are noisy, regimes change, and a model can appear accurate if future information leaks into training or if evaluation omits a meaningful baseline. Prior work has therefore considered both systematic tests of technical signals and nonlinear machine-learning models for financial prediction \cite{lo,gu}.
+
+MarketLens AI is a Streamlit research application intended to examine these issues rather than automate investment decisions. Its supervised component predicts a volatility-scaled BUY/HOLD/SELL label and separately estimates a forward return. Its unsupervised component applies PCA, K-Means, and Isolation Forest to the same technical feature set. These components answer different questions. A classifier asks whether past features discriminate the defined future-return labels. Clustering asks whether observations form recurring groups without using those labels. An anomaly detector asks whether an observation is unusual relative to its fitted reference distribution. Combining the views can help describe conditions in which supervised performance varies, but the unsupervised output is not itself evidence that a forecast is correct.
+
+This study documents the implemented approach and evaluates it on Apple Inc. (AAPL), the example ticker preselected in the application. We make three contributions. First, we describe a concrete hybrid workflow that retains a chronological holdout and purges training examples whose forward-return labels overlap the test boundary. Second, we quantify supervised and unsupervised outputs using the project's actual feature, label, and model implementations. Third, we report negative as well as positive findings: the classifiers do not beat their simple reference on the selected holdout, and adding K-Means regime indicators does not improve balanced accuracy.
+
+This is a one-security historical experiment, not evidence for the broader market. We do not claim a profitable strategy, statistical significance, causal explanation, or prospective performance. In particular, selection among models using the same holdout can make reported comparisons optimistic. These boundaries are important in a setting where attractive plots or plausible explanations can otherwise overstate the evidence.
+
+\section{Related Work}
+\subsection{Technical analysis and financial prediction}
+Lo, Mamaysky, and Wang proposed a systematic computational approach to technical-pattern recognition and evaluated conditional return distributions, illustrating how chart-based ideas can be made testable \cite{lo}. More generally, machine learning in empirical asset pricing can capture nonlinearities and interactions, but its results depend on the target, predictors, sampling design, and economic evaluation \cite{gu}. MarketLens uses standard technical indicators as features and treats the resulting classification as a prediction task, not as a proof that those indicators cause future returns.
+
+\subsection{Unsupervised representations and market context}
+PCA maps correlated variables to orthogonal directions that successively explain variance; it supports compact visualization and descriptive analysis, but does not make the retained components predictive by construction \cite{pca}. K-Means partitions standardized observations around centroids, yielding a compact description of feature-space groups \cite{lloyd}. Isolation Forest identifies observations that are isolated early under random feature partitions, making it useful for flagging unusual combinations without outcome labels \cite{iforest}. In this study, these algorithms are used to describe training-period structure and examine test-period conditions. The discovered groups are called regimes for convenience; they are not asserted to be stable economic states.
+
+\subsection{Model interpretability}
+SHAP assigns feature contributions to individual predictions within an additive explanation framework \cite{shap}. LIME approximates a model locally with a simpler surrogate around a selected observation \cite{lime}. MarketLens also implements held-out permutation importance and partial-dependence/individual-conditional-expectation (PDP/ICE) curves. These methods describe a fitted model's behavior, not causal relationships in the market. The paper describes these capabilities but does not use a particular feature attribution as evidence for trading effectiveness.
+
+\section{System and Methods}
+\subsection{Data and features}
+The experiment uses daily AAPL OHLCV data retrieved through Yahoo Finance's chart endpoint \cite{yahoo}. The observation window is December 4, 2018--December 3, 2026, comprising 2,010 price rows after removing incomplete observations. The Yahoo adjusted-close-to-close factor was applied to OHLC values to match the application's adjusted-price convention; volume was unchanged. Feature engineering leaves 1,961 usable rows after rolling-window warm-up. Data are a single asset and are not an independent sample of firms.
+
+At date $t$, the feature vector $\mathbf{x}_t$ contains 12 values: one-, five-, ten-, and twenty-session returns; relative gaps to the 20- and 50-session simple moving averages; 14-session relative strength index (RSI); normalized moving-average-convergence-divergence (MACD) histogram; Bollinger-band position; 20-session return volatility; average true range as a fraction of price; and the ratio of current volume to its 20-session average. Features are computed from observations available at or before $t$. Infinite and missing feature values are removed. A standard scaler is fitted within each supervised pipeline; for the regime experiment, the scaler is fitted only on training features.
+
+\subsection{Supervised tasks}
+For horizon $h=5$ trading sessions, the forward simple return and causal volatility threshold are
+\begin{equation}
+ r_{t,h} = \frac{C_{t+h}}{C_t}-1,\qquad
+ \tau_t = k\,\sigma_{20,t}\sqrt{h},
+\end{equation}
+where $C_t$ is adjusted close, $\sigma_{20,t}$ is the trailing standard deviation of daily returns, and the application default $k=0.5$ is used. The label is SELL for $r_{t,h}<-\tau_t$, BUY for $r_{t,h}>\tau_t$, and HOLD otherwise. The last five sessions have no known label and are excluded. This threshold makes the classification target relative to recent volatility; it does not correspond to a fixed return or an investment recommendation.
+
+The classifier comparison consists of a 300-tree random forest with maximum depth six, minimum leaf size ten, and balanced-subsample class weights, and logistic regression with $C=0.5$ and balanced class weights. Both are wrapped with standard scaling. A 300-tree random-forest regressor (maximum depth five, minimum leaf size 15) predicts the forward return. The regression outputs are descriptive predictions and are not converted into a simulated portfolio.
+
+\subsection{Unsupervised and explainability components}
+For the primary integration experiment, a standard scaler and three-cluster K-Means model are fitted on training features only; $k=3$ is fixed to the regime-intelligence view's default rather than selected using test outcomes. Each test vector is assigned to its nearest fitted centroid. Regimes are ordered by their mean training-period 20-session volatility, from lowest to highest. A separate Isolation Forest is fitted on training features with contamination set to 0.05. PCA is fitted on training features for variance summaries. Silhouette score describes separation of the fitted training clusters; it is not a forecast metric.
+
+The integration test adds one-hot regime indicators to the 12 technical features and retrains the random forest using the same supervised settings. Its balanced accuracy is compared to the unaugmented random forest on the same holdout. Per-regime accuracy is calculated for the existing best-model selection from the application's model metrics. The application currently selects that model using holdout balanced accuracy; accordingly, this per-regime view is descriptive and should not be read as an unbiased estimate after model selection.
+
+The application additionally offers Tree SHAP for the random forest, Linear SHAP for logistic regression, Kernel SHAP as a model-agnostic approximation, and local LIME explanations. It computes permutation importance on the test set and PDP/ICE curves over a test-feature range. These are inspection tools, not separate validation criteria; no SHAP or LIME attribution values are used to claim economic significance in this experiment.
+
+\begin{table*}[!t]
+\caption{Learning Components and Their Role in the Experiment}
+\label{tab:components}
+\centering
+\footnotesize
+\begin{tabular}{p{0.85in}p{1.40in}p{4.35in}}
+\toprule
+Branch & Component & Fitting boundary and purpose\\
+\midrule
+Supervised & Random forest and logistic regression & Fit to earlier labeled observations; compared on the later chronological test period for BUY/HOLD/SELL discrimination.\\
+Supervised & Random-forest regressor & Fit to earlier five-session forward returns; compared with a training-mean prediction baseline.\\
+Unsupervised & PCA & Fit to standardized training features; summarizes feature variance and is not an input to the forecast models.\\
+Unsupervised & K-Means ($k=3$) & Centroids learned on standardized training features; test observations assigned to the nearest centroid, then used for a regime-conditioned diagnostic.\\
+Unsupervised & Isolation Forest & Fit to training features at 5\% contamination; test observations are flagged only if they exceed the fitted anomaly threshold.\\
+Post hoc interpretation & SHAP, LIME, permutation importance, PDP/ICE & Explain or inspect fitted model behavior; none establishes causality or replaces the held-out metrics.\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Chronological evaluation}
+After labels are formed, observations are sorted by date. The first 80\% of labeled observations define the chronological training boundary; five observations immediately before the test period are purged so that training forward-return windows do not cross that boundary. The final 20\% are retained as the test period. No random shuffling is used. This produces 1,559 training rows (February 15, 2019--April 29, 2025) and 392 test rows (May 7, 2025--November 25, 2026). Metrics are accuracy, balanced accuracy, and macro-F1 for classification; return RMSE, MAE, $R^2$, and directional accuracy for regression. The classifier reference is a constant prediction of the majority class in the training data (BUY), scored on the test period. Balanced accuracy averages recall across classes; macro-F1 averages class-wise F1.
+
+\section{Results}
+\subsection{Supervised classification}
+Table~\ref{tab:class} summarizes the out-of-sample classification results. The random forest achieves 34.18\% accuracy, 33.99\% balanced accuracy, and 33.63\% macro-F1. Logistic regression yields 33.42\%, 33.29\%, and 32.24\%, respectively. The training-majority reference predicts BUY for every test observation and attains 38.01\% test accuracy. Thus, neither classifier beats this simple accuracy reference, and balanced accuracies remain close to the 33.33\% three-class chance benchmark. The result is not evidence that the indicators contain no information in any market or period; it is evidence that this experiment does not establish useful discrimination for AAPL in this holdout.
+
+\begin{table}[!t]
+\caption{AAPL Test-Period Classification Results}
+\label{tab:class}
+\centering
+\footnotesize
+\begin{tabular}{lrrrr}
+\toprule
+Model & Acc. & Bal. Acc. & Macro-F1 & $n$\\
+\midrule
+Random forest & 0.342 & 0.340 & 0.336 & 392\\
+Logistic regression & 0.334 & 0.333 & 0.322 & 392\\
+Training-majority BUY & 0.380 & --- & --- & 392\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The confusion matrix for the random forest (true classes in rows, predicted classes in columns ordered SELL, HOLD, BUY) is
+\begin{equation*}
+\begin{bmatrix}
+30&28&33\\
+55&58&39\\
+52&52&45
+\end{bmatrix}.
+\end{equation*}
+Class counts in the test set are 91 SELL, 152 HOLD, and 149 BUY. The model distributes predictions across the three classes, but this distribution does not translate into balanced recall. The broad overlap between true and predicted labels is consistent with the low metrics.
+
+\subsection{Unsupervised structure and regime integration}
+On standardized training data, the three-cluster K-Means solution has a silhouette score of 0.257. This indicates limited separation rather than sharply distinct clusters. Mean training volatilities for the low-, intermediate-, and high-volatility clusters are 0.0157, 0.0174, and 0.0255 per daily return, respectively. The first two training-fitted PCA components account for 71.8\% of feature variance; the first six account for 95.9\%. These figures describe feature compression and cluster structure only.
+
+When the three regime indicators are added to the random-forest inputs, test balanced accuracy is 33.33\%, a decrease of 0.66 percentage points relative to 33.99\% without regimes. The data therefore provide no evidence in this split that regime indicators improve the classifier. For completeness, the application's per-regime accuracy diagnostic is shown in Table~\ref{tab:regime}. Here the comparison baseline is the most common realized test label within each regime; it is a descriptive, test-period reference rather than a deployable forecast. In every regime the classifier falls below that reference. The highest-volatility group is small (29 observations), so its 20.7\% accuracy is especially imprecise.
+
+\begin{table}[!t]
+\caption{Classifier Accuracy by Training-Fitted Volatility Regime}
+\label{tab:regime}
+\centering
+\footnotesize
+\begin{tabular}{lrrr}
+\toprule
+Test regime & Days & Model acc. & Test-majority ref.\\
+\midrule
+Lowest volatility & 198 & 0.348 & 0.419\\
+Intermediate volatility & 165 & 0.358 & 0.436\\
+Highest volatility & 29 & 0.207 & 0.483\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The training-fitted Isolation Forest flags 78 of 1,559 training points under its 5\% contamination setting. It flags zero of the 392 test points. This means no test observation crossed the fitted detector's anomaly threshold; it does not mean the test period was free of market shocks or that the detector would identify all economically unusual events. The unsupervised outputs therefore provide descriptive context and a diagnostic of model coverage, rather than a favorable accuracy result.
+
+\subsection{Forward-return regression}
+The random-forest return regressor obtains RMSE 0.0364 and MAE 0.0279 on the five-session forward-return target. Its $R^2$ is $-0.068$, compared with a 0.0352 RMSE reference that predicts the training-mean return; the model's RMSE is therefore worse than this constant reference. Directional accuracy is 53.6\%. This modest directional figure is not sufficient to establish economic value: it ignores the magnitude and timing of errors, transaction costs, risk exposure, and the effects of overlapping forward-return targets.
+
+\begin{table}[!t]
+\caption{AAPL Five-Session Forward-Return Regression}
+\label{tab:regression}
+\centering
+\footnotesize
+\begin{tabular}{lr}
+\toprule
+Metric & Test result\\
+\midrule
+RMSE & 0.0364\\
+Training-mean baseline RMSE & 0.0352\\
+MAE & 0.0279\\
+$R^2$ & $-0.068$\\
+Directional accuracy & 53.6\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Discussion}
+This case study illustrates the value and limits of combining supervised and unsupervised analysis. The supervised model offers a directly testable forecast target, while clustering describes recurring feature-space conditions without relying on the BUY/HOLD/SELL outcome. The integration experiment checks whether regime membership adds information to the classifier. In this AAPL holdout, it does not: balanced accuracy declines slightly after regime augmentation. That outcome is useful because a hybrid architecture should permit the unsupervised branch to challenge, contextualize, or fail to improve the supervised branch rather than assuming improvement.
+
+Several interpretation cautions follow. First, the three clusters are estimated in standardized technical-feature space. Their labels (ordered by training volatility) are operational descriptions, not ground-truth market regimes. The modest silhouette score signals overlap. Second, features such as returns, moving-average gaps, RSI, and MACD are correlated transformations of price history; PCA and feature attribution can summarize model behavior but cannot isolate independent causes. Third, the system's explanations---SHAP, LIME, permutation importance, and PDP/ICE---are explanations of a fitted model under their respective assumptions. In particular, LIME is a local surrogate and may be unstable, SHAP credit can be shared across correlated features, and one-feature-at-a-time PDP curves can describe unrealistic combinations. Explanations do not repair poor out-of-sample performance.
+
+The test period is a single contiguous period, and five-session returns overlap from day to day. The purge gap prevents train/test target overlap at the boundary but does not make test observations statistically independent. No confidence intervals, repeated walk-forward evaluations, benchmark-index comparison, or multiple-security replication are included. In addition, the application's existing best-model selector chooses between classifiers by holdout balanced accuracy. Reporting the two model rows side by side exposes their scores, but any downstream "best model" or per-regime result selected on that same holdout is subject to selection optimism. A stronger follow-up should reserve a final untouched period, tune model and regime choices using training-only rolling validation, and report uncertainty across multiple assets and time periods.
+
+Finally, classification accuracy is not a trading backtest. The label threshold is volatility-scaled and does not specify position sizing, execution price, portfolio constraints, or transaction costs. The regression's directional accuracy also ignores calibration and payoffs. A future economic evaluation would need an explicit executable strategy, realistic costs and slippage, risk-adjusted performance, and a protocol set before examining the final test period. Accordingly, these results are research diagnostics only and are not investment advice.
+
+\section{Conclusion}
+We documented and tested MarketLens AI's combination of supervised return classification/regression, unsupervised PCA and K-Means regimes, Isolation Forest anomaly detection, and model-explanation tools. On an eight-year adjusted AAPL daily history, chronological testing showed that both classifiers fell below the training-majority accuracy reference; the return regressor had negative $R^2$ and higher RMSE than a training-mean predictor; and adding three training-fitted regimes reduced balanced accuracy slightly. PCA and clustering summarized structure, but did not establish predictive value. The main result is methodological: an integrated research interface can compare supervised signals with unsupervised context while explicitly reporting when that context does not help. Broader claims require leakage-aware model selection, independent assets and periods, uncertainty analysis, and economic backtesting.
+
+\begin{thebibliography}{00}
+\bibitem{lo}
+A. W. Lo, H. Mamaysky, and J. Wang, ``Foundations of technical analysis: Computational algorithms, statistical inference, and empirical implementation,'' \emph{The Journal of Finance}, vol. 55, no. 4, pp. 1705--1765, Aug. 2000, doi: 10.1111/0022-1082.00265.
+
+\bibitem{gu}
+S. Gu, B. Kelly, and D. Xiu, ``Empirical asset pricing via machine learning,'' \emph{The Review of Financial Studies}, vol. 33, no. 5, pp. 2223--2273, May 2020, doi: 10.1093/rfs/hhaa009.
+
+\bibitem{pca}
+I. T. Jolliffe and J. Cadima, ``Principal component analysis: A review and recent developments,'' \emph{Philosophical Transactions of the Royal Society A}, vol. 374, no. 2065, Art. no. 20150202, 2016, doi: 10.1098/rsta.2015.0202.
+
+\bibitem{lloyd}
+S. P. Lloyd, ``Least squares quantization in PCM,'' \emph{IEEE Transactions on Information Theory}, vol. 28, no. 2, pp. 129--137, Mar. 1982, doi: 10.1109/TIT.1982.1056489.
+
+\bibitem{iforest}
+F. T. Liu, K. M. Ting, and Z.-H. Zhou, ``Isolation forest,'' in \emph{Proc. 2008 IEEE International Conference on Data Mining}, 2008, pp. 413--422, doi: 10.1109/ICDM.2008.17.
+
+\bibitem{shap}
+S. M. Lundberg and S.-I. Lee, ``A unified approach to interpreting model predictions,'' in \emph{Advances in Neural Information Processing Systems}, vol. 30, 2017.
+
+\bibitem{lime}
+M. T. Ribeiro, S. Singh, and C. Guestrin, ``Why should I trust you? Explaining the predictions of any classifier,'' in \emph{Proc. 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining}, 2016, pp. 1135--1144, doi: 10.1145/2939672.2939778.
+
+\bibitem{yahoo}
+Yahoo Finance, ``Apple Inc. (AAPL) historical data, daily adjusted OHLCV,'' accessed: Dec. 4, 2026. [Online]. Available: \url{https://query1.finance.yahoo.com/v8/finance/chart/AAPL}
+\end{thebibliography}
+
+\end{document}
